@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Sandboxels Ultra - Fixed</title>
+<style>
+body{margin:0;background:#000;color:#fff;font-family:sans-serif;}
+#toolbar{position:fixed;top:0;left:0;width:100%;background:#111;padding:5px;z-index:10;overflow-x:auto;white-space:nowrap;}
+button, select, input{margin:2px;padding:5px;background:#222;color:#eee;border:none;cursor:pointer;}
+canvas{display:block;margin-top:50px;background:#000;}
+</style>
+</head>
+<body>
+<div id="toolbar">
+Brush: <input type="range" id="brush" min="1" max="10" value="3">
+Element: <select id="elemSelect"></select>
+<button onclick="clearWorld()">Clear</button>
+<button onclick="saveWorld()">Save</button>
+<button onclick="loadWorld()">Load</button>
+</div>
+<canvas id="game"></canvas>
+<script>
+// ============ SETUP ============
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+canvas.width=innerWidth; canvas.height=innerHeight-50;
+const CELL=4,COLS=Math.floor(canvas.width/CELL),ROWS=Math.floor(canvas.height/CELL);
+let grid=[]; for(let y=0;y<ROWS;y++){grid[y]=Array(COLS).fill(null);}
+let brushSize=3, currentElement=null, drawing=false;
+canvas.onmousedown=()=>drawing=true; canvas.onmouseup=()=>drawing=false; canvas.onmouseleave=()=>drawing=false;
+canvas.onmousemove=mousePaint;
+document.getElementById("brush").oninput=e=>brushSize=parseInt(e.target.value);
+
+// ============ ELEMENTS ============
+const ELEMENTS={}, ELEMENT_COLORS={}, ELEMENT_NAMES=[];
+
+function createElement(name,color,updateFunc) {
+  ELEMENTS[name] = {update:updateFunc || (()=>{}), color: color, life:20, temp:20};
+  ELEMENT_COLORS[name] = color;
+  ELEMENT_NAMES.push(name);
+}
+
+const randomDir = () => Math.random()<0.5?-1:1;
+
+// Solids
+createElement("sand","#D9C27A",(x,y)=>fall(x,y));
+createElement("stone","#777",()=>{});
+createElement("concrete","#888",()=>{});
+createElement("dust","#BBB",(x,y)=>fall(x,y));
+
+// Liquids
+createElement("water","#3399FF",(x,y)=>fluid(x,y));
+createElement("oil","#222",(x,y)=>fluid(x,y));
+createElement("lava","#D42B1F",(x,y)=>{fluid(x,y);coolLava(x,y);});
+createElement("acid","#0F0",(x,y)=>{fluid(x,y);acidBurn(x,y);});
+
+// Fire & Gas
+createElement("fire","#FF4500",(x,y,cell)=>{cell.life--; if(cell.life<=0) grid[y][x]={name:"smoke"}; spreadFire(x,y);});
+createElement("smoke","#555",(x,y)=>rise(x,y));
+createElement("steam","#BBB",(x,y)=>rise(x,y));
+createElement("plasma","#F0F",(x,y)=>rise(x,y));
+
+// Plants
+createElement("plant","#29A329",()=>{});
+
+// Humans & Animals
+createElement("human","#FFC0CB",(x,y)=>moveEntity(x,y));
+createElement("animal","#964B00",(x,y)=>moveEntity(x,y));
+
+// Vehicles
+createElement("car","#C0C0C0",(x,y)=>moveVehicle(x,y));
+
+// Explosion
+createElement("bomb","#000",(x,y)=>{if(isNearFire(x,y)) explode(x,y);});
+
+// Ice
+createElement("ice","#AAF",(x,y)=>{if(isHot(x,y)) meltIce(x,y);});
+
+// ============ TOOLBAR ============
+const sel=document.getElementById("elemSelect");
+ELEMENT_NAMES.forEach(name=>{let opt=document.createElement("option");opt.value=name;opt.text=name;sel.add(opt);});
+sel.onchange=e=>currentElement=e.target.value; currentElement=sel.value;
+
+// ============ PHYSICS HELPERS ============
+function inGrid(x,y){return x>=0&&y>=0&&x<COLS&&y<ROWS;}
+function swap(x1,y1,x2,y2){let t=grid[y1][x1];grid[y1][x1]=grid[y2][x2];grid[y2][x2]=t;}
+function fall(x,y){if(inGrid(x,y+1)&&!grid[y+1][x]) swap(x,y,x,y+1);}
+function fluid(x,y){if(inGrid(x,y+1)&&!grid[y+1][x]) swap(x,y,x,y+1); else {let d=randomDir(); if(inGrid(x+d,y)&&!grid[y][x+d]) swap(x,y,x+d,y);}}
+function rise(x,y){if(inGrid(x,y-1)&&!grid[y-1][x]) swap(x,y,x,y-1);}
+function spreadFire(x,y){[[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx,dy])=>{let nx=x+dx,ny=y+dy;if(inGrid(nx,ny)&&grid[ny][nx]&&["plant","human","animal"].includes(grid[ny][nx].name)) grid[ny][nx]={name:"fire",life:20};});}
+function coolLava(x,y){if(inGrid(x,y+1)&&grid[y+1][x]&&grid[y+1][x].name=="water") grid[y][x]={name:"stone"};}
+function acidBurn(x,y){[[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx,dy])=>{let nx=x+dx,ny=y+dy;if(inGrid(nx,ny)&&grid[ny][nx]&&["stone","concrete"].includes(grid[ny][nx].name)) grid[ny][nx]=null;});}
+function meltIce(x,y){grid[y][x]={name:"water"};}
+function moveEntity(x,y){let dirs=[[0,1],[1,0],[-1,0],[0,-1]];let [dx,dy]=dirs[Math.floor(Math.random()*dirs.length)];let nx=x+dx,ny=y+dy;if(inGrid(nx,ny)&&!grid[ny][nx]) swap(x,y,nx,ny);}
+function moveVehicle(x,y){let nx=x+1,ny=y;if(inGrid(nx,ny)&&!grid[ny][nx]) swap(x,y,nx,ny);}
+function isHot(x,y){return false;}
+function isNearFire(x,y){return false;}
+function explode(x,y){for(let dy=-6;dy<=6;dy++){for(let dx=-6;dx<=6;dx++){let nx=x+dx,ny=y+dy;if(inGrid(nx,ny)&&Math.random()<0.6) grid[ny][nx]={name:"fire",life:10};}}}
+
+// ============ MOUSE PAINT ============
+function mousePaint(e){
+  if(!drawing||!currentElement) return;
+  let rect=canvas.getBoundingClientRect();
+  let mx=e.clientX-rect.left,my=e.clientY-rect.top;
+  let cx=Math.floor(mx/CELL),cy=Math.floor(my/CELL);
+  for(let dy=-brushSize;dy<=brushSize;dy++){for(let dx=-brushSize;dx<=brushSize;dx++){
+    let x=cx+dx,y=cy+dy;if(inGrid(x,y)) grid[y][x]={
+      name: currentElement,
+      life: ELEMENTS[currentElement].life,
+      temp: ELEMENTS[currentElement].temp
+    };
+  }}
+}
+
+// ============ SIMULATION ============
+function step(){for(let y=ROWS-1;y>=0;y--){for(let x=0;x<COLS;x++){let c=grid[y][x];if(c) ELEMENTS[c.name].update(x,y,c);}}}
+function draw(){ctx.clearRect(0,0,canvas.width,canvas.height);for(let y=0;y<ROWS;y++){for(let x=0;x<COLS;x++){let c=grid[y][x];if(!c) continue; ctx.fillStyle=ELEMENT_COLORS[c.name]||"#FFF"; ctx.fillRect(x*CELL,y*CELL,CELL,CELL);}}}
+function loop(){step();draw();requestAnimationFrame(loop);} loop();
+
+// ============ SAVE/LOAD/CLEAR ============
+function saveWorld(){localStorage.setItem("sandboxels_world",JSON.stringify(grid));}
+function loadWorld(){let data=localStorage.getItem("sandboxels_world"); if(data) grid=JSON.parse(data);}
+function clearWorld(){for(let y=0;y<ROWS;y++){for(let x=0;x<COLS;x++) grid[y][x]=null;}}
+</script>
+</body>
+</html>
